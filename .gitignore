@@ -1,0 +1,22 @@
+.venv/
+.pydeps/
+.tmp-check/
+__pycache__/
+*.pyc
+.env
+.DS_Store
+fortune-teller-submit.zip
+
+# AutoDL 上的权重、缓存和 Kaggle 原文件不进 GitHub。
+source_code/outputs/
+source_code/data/raw/*
+!source_code/data/raw/.gitkeep
+source_code/data/*.jsonl
+source_code/data/*.json
+source_code/figures/*
+!source_code/figures/.gitkeep
+*.safetensors
+*.bin
+*.pt
+*.gguf
+*.ckpt

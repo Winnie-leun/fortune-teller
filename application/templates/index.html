@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lyra · Fortune Teller</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="sky" aria-hidden="true"></div>
+  <main>
+    <header id="intro" class="intro">
+      <p class="eyebrow">Fortune teller</p>
+      <div class="moon" aria-hidden="true"></div>
+      <h1>Lyra</h1>
+      <p class="lede">Tell me who you are. I will read the sky you were born under.</p>
+    </header>
+
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <section id="form-view" class="card">
+      <form id="reading-form">
+        <label for="name">Name</label>
+        <input id="name" name="name" maxlength="40" autocomplete="name" required />
+
+        <label for="gender">Gender</label>
+        <select id="gender" name="gender" required>
+          <option value="" selected disabled>Choose one</option>
+          <option>Female</option>
+          <option>Male</option>
+          <option>Non-binary</option>
+          <option>Prefer not to say</option>
+        </select>
+
+        <label for="birth">Birth date</label>
+        <input id="birth" name="birth" type="date" min="1920-01-01" required />
+
+        <label for="concern">What's on your mind</label>
+        <select id="concern" name="concern" required>
+          <option value="" selected disabled>Choose one</option>
+          <option>General</option>
+          <option>Love</option>
+          <option>Career</option>
+          <option>Money</option>
+          <option>Health</option>
+          <option>Family</option>
+        </select>
+
+        <div class="actions">
+          <button id="start" class="primary" type="submit">Open the reading</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="chat-view" class="card" hidden>
+      <div class="chat-head">
+        <div>
+          <p id="profile-line" class="profile"></p>
+          <span id="mode-pill" class="pill"></span>
+        </div>
+        <button id="restart" class="ghost" type="button">New reading</button>
+      </div>
+      <div id="log" class="log" aria-live="polite"></div>
+      <form id="chat-form" class="composer">
+        <textarea id="message" rows="2" maxlength="1000" placeholder="Ask about love, work, a choice…" required></textarea>
+        <button id="send" class="primary" type="submit">Send</button>
+      </form>
+    </section>
+
+    <p class="disclaimer">For coursework and entertainment. Not medical, legal, or financial advice.</p>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
