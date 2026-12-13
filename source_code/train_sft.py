@@ -166,7 +166,8 @@ def main() -> None:
         "save_only_model": True,
         "report_to": "none",
         "seed": args.seed,
-        "remove_unused_columns": False,
+        # 必须丢掉原始 text 列。留下字符串时，默认 collator 会把它当成 token 去 pad。
+        "remove_unused_columns": True,
         "dataloader_num_workers": 0,
         "dataset_text_field": "text",
         "packing": False,

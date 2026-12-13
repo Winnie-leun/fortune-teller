@@ -28,7 +28,21 @@ if ! "$PY" -c "import torch; assert torch.cuda.is_available()" >/dev/null 2>&1; 
   exit 1
 fi
 
-"$PY" -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+# 镜像自带 torch 2.5.1+cu124。PyPI 上更新的 torch 会把它卸掉，并和镜像里的 torchvision 冲突。
+TORCH_VER="$("$PY" -c "import torch; print(torch.__version__)")"
+if [[ "$TORCH_VER" != "2.5.1+cu124" ]]; then
+  echo "当前 torch 是 $TORCH_VER，正在装回 2.5.1+cu124。"
+  "$PY" -m pip uninstall -y torch torchvision triton cuda-toolkit cuda-bindings cuda-pathfinder \
+    nvidia-cublas nvidia-cuda-cupti nvidia-cuda-nvrtc nvidia-cuda-runtime nvidia-cudnn-cu13 \
+    nvidia-cufft nvidia-cufile nvidia-cusolver nvidia-cusparse nvidia-cusparselt-cu13 \
+    nvidia-nccl-cu13 nvidia-nvjitlink nvidia-nvshmem-cu13 nvidia-nvtx nvidia-cuda-cccl \
+    >/dev/null 2>&1 || true
+  "$PY" -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124
+fi
+
+"$PY" -m pip install -r requirements.txt \
+  -c constraints-torch.txt \
+  -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 CSV="${1:-}"
 if [[ -z "$CSV" ]]; then
