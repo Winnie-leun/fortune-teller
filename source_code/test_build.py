@@ -81,6 +81,39 @@ def main() -> None:
         )
         assert override_stats["kept"] == 1
         assert override_stats["columns"]["sign"] == "zodiac"
+
+        from build_sft_data import mix_horoscope_chat
+
+        old_train = out / "sft_train.jsonl"
+        old_val = out / "sft_val.jsonl"
+        chat_csv = out / "horoscope_chat.csv"
+        long_work = (
+            "Redirect your energy, Aries. A project at work may turn, and you can choose the careful next step "
+            "without taking on every task yourself."
+        )
+        long_love = (
+            "Leave one honest sentence between you, Taurus. Dating this week asks for warmth, not a performance "
+            "you rehearsed for someone else."
+        )
+        with chat_csv.open("w", newline="", encoding="utf-8") as handle:
+            csv.writer(handle).writerows(
+                [
+                    ["instruction", "response"],
+                    ["### Instruction: What is the work horoscope for aries today? ### Response:", long_work],
+                    ["What is the dating horoscope for taurus today?", long_love],
+                    ["What is the daily horoscope for aries today?", "Too short."],
+                    ["What is the love horoscope for notazodiac today?", long_love + " extra words for length here."],
+                    ["### Instruction: What is the work horoscope for aries today? ### Response:", long_work],
+                ]
+            )
+        mixed = mix_horoscope_chat(chat_csv, old_train, old_val, out / "mix")
+        assert mixed["chat_kept"] == 2
+        assert mixed["chat_new"] == 2
+        assert mixed["train"] + mixed["val"] == mixed["old_train"] + mixed["old_val"] + 2
+        mix_rows = messages_of(out / "mix" / "sft_train_mix.jsonl") + messages_of(out / "mix" / "sft_val_mix.jsonl")
+        chat_rows = [row for row in mix_rows if str(row["source_category"]).startswith("horoscope-chat:")]
+        assert {row["category"] for row in chat_rows} == {"Career", "Love"}
+        assert any("Aries" in row["messages"][1]["content"] for row in chat_rows)
     print("build ok", stats["kept"])
 
 

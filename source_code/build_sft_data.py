@@ -49,7 +49,9 @@ SIGN_CANON = {name.lower(): name for name in SIGNS}
 # birthday 写成 Family，因为生日运势讲的是个人生活和身边的人；Money 在这份语料里没有稳定标签。
 CATEGORY_MAP = {
     "general": "General",
+    "daily": "General",
     "love": "Love",
+    "dating": "Love",
     "romance": "Love",
     "relationship": "Love",
     "relationships": "Love",
@@ -303,9 +305,161 @@ def build(
     return stats
 
 
+CHAT_QUESTION = re.compile(
+    r"what is the (?P<topic>[a-z]+) horoscope for (?P<sign>[a-z]+)\b",
+    re.IGNORECASE,
+)
+
+
+def load_sft_rows(path: Path) -> list[dict]:
+    rows = []
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            by_role = {message["role"]: message["content"] for message in item["messages"]}
+            rows.append(
+                {
+                    "system": by_role["system"],
+                    "user": by_role["user"],
+                    "assistant": by_role["assistant"],
+                    "sign": item.get("sign", ""),
+                    "category": item.get("category", ""),
+                    "source_category": item.get("source_category", ""),
+                }
+            )
+    return rows
+
+
+def rows_from_horoscope_chat(csv_path: Path, min_chars: int = 40) -> tuple[list[dict], dict]:
+    """把 chloeliu/horoscope-chat 收成和 Kaggle 样本相同的 system/user/assistant。"""
+    from persona import training_system
+
+    raw_rows = read_rows(csv_path)
+    if not raw_rows:
+        raise SystemExit(f"{csv_path} 里没有数据行。")
+    headers = sorted({key for row in raw_rows for key in row})
+    question_col = next((name for name in ("instruction", "prompt", "question") if name in headers), "")
+    answer_col = next(
+        (name for name in ("response", "output", "answer", "completion", "horoscope") if name in headers),
+        "",
+    )
+    if not question_col and not answer_col:
+        raise SystemExit(f"认不出 horoscope-chat 的列。表头是: {', '.join(headers)}")
+
+    kept: list[dict] = []
+    dropped_parse = 0
+    dropped_sign = 0
+    dropped_short = 0
+    seen_answers: set[str] = set()
+    for raw in raw_rows:
+        blob = clean_text(raw.get(question_col, "")) if question_col else ""
+        answer = clean_text(raw.get(answer_col, "")) if answer_col else ""
+        if question_col == answer_col:
+            answer = ""
+        matched = CHAT_QUESTION.search(blob)
+        if matched is None and "response:" in blob.lower():
+            blob, _, embedded = re.split(r"response:\s*", blob, maxsplit=1, flags=re.IGNORECASE)
+            matched = CHAT_QUESTION.search(blob)
+            if not answer:
+                answer = clean_text(embedded)
+        if matched is None:
+            dropped_parse += 1
+            continue
+        sign = normalize_sign(matched.group("sign"))
+        if sign is None:
+            dropped_sign += 1
+            continue
+        topic = matched.group("topic").lower()
+        category, source = normalize_category(topic)
+        if len(answer) < min_chars or answer in seen_answers:
+            dropped_short += 1
+            continue
+        seen_answers.add(answer)
+        kept.append(
+            {
+                "sign": sign,
+                "category": category,
+                "source_category": f"horoscope-chat:{source}",
+                "system": training_system(sign, category),
+                "user": f"What is the {topic} horoscope for {sign} today?",
+                "assistant": answer,
+            }
+        )
+    stats = {
+        "chat_raw": len(raw_rows),
+        "chat_kept": len(kept),
+        "chat_dropped_parse": dropped_parse,
+        "chat_dropped_sign": dropped_sign,
+        "chat_dropped_short_or_dup": dropped_short,
+        "chat_by_category": dict(Counter(row["category"] for row in kept)),
+    }
+    return kept, stats
+
+
+def mix_horoscope_chat(
+    chat_csv: Path,
+    existing_train: Path,
+    existing_val: Path,
+    out_dir: Path,
+    val_ratio: float = 0.1,
+    seed: int = 42,
+    min_chars: int = 40,
+) -> dict:
+    """旧的 Kaggle 样本全部保留，再并入 horoscope-chat，打乱后写成 mix 文件。"""
+    if not existing_train.exists():
+        raise SystemExit(f"找不到已有训练集 {existing_train}")
+    old_train = load_sft_rows(existing_train)
+    old_val = load_sft_rows(existing_val) if existing_val.exists() else []
+    known = {row["assistant"] for row in old_train + old_val}
+    fresh, chat_stats = rows_from_horoscope_chat(chat_csv, min_chars=min_chars)
+    fresh = [row for row in fresh if row["assistant"] not in known]
+    chat_train, chat_val = split_rows(fresh, val_ratio, seed) if fresh else ([], [])
+    rng = random.Random(seed)
+    train_rows = old_train + chat_train
+    val_rows = old_val + chat_val
+    rng.shuffle(train_rows)
+    rng.shuffle(val_rows)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    train_path = out_dir / "sft_train_mix.jsonl"
+    val_path = out_dir / "sft_val_mix.jsonl"
+    write_jsonl(train_path, train_rows)
+    write_jsonl(val_path, val_rows)
+    stats = {
+        **chat_stats,
+        "chat_new": len(fresh),
+        "old_train": len(old_train),
+        "old_val": len(old_val),
+        "train": len(train_rows),
+        "val": len(val_rows),
+        "by_category": dict(Counter(row["category"] for row in train_rows + val_rows)),
+        "train_path": str(train_path),
+        "val_path": str(val_path),
+    }
+    (out_dir / "mix_stats.json").write_text(
+        json.dumps(stats, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(json.dumps(stats, ensure_ascii=False, indent=2))
+    preview = next(
+        (row for row in train_rows + val_rows if str(row["source_category"]).startswith("horoscope-chat:")),
+        None,
+    )
+    if preview is not None:
+        print("--- 一条 horoscope-chat 样本 ---")
+        print("system:", preview["system"])
+        print("user:", preview["user"])
+        print("assistant:", preview["assistant"][:180])
+    return stats
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="把星座 CSV 转成 SFT / DPO JSONL")
-    parser.add_argument("--csv", required=True, help="Kaggle horoscopes CSV 路径")
+    parser.add_argument("--csv", default="", help="Kaggle horoscopes CSV 路径")
+    parser.add_argument("--horoscope-chat", default="", help="chloeliu/horoscope-chat 的 CSV，和已有 JSONL 混合")
+    parser.add_argument("--existing-train", default="data/sft_train.jsonl")
+    parser.add_argument("--existing-val", default="data/sft_val.jsonl")
     parser.add_argument("--out-dir", default="data")
     parser.add_argument("--val-ratio", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=42)
@@ -320,6 +474,19 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    if args.horoscope_chat:
+        mix_horoscope_chat(
+            Path(args.horoscope_chat),
+            Path(args.existing_train),
+            Path(args.existing_val),
+            Path(args.out_dir),
+            val_ratio=args.val_ratio,
+            seed=args.seed,
+            min_chars=args.min_chars,
+        )
+        return
+    if not args.csv:
+        raise SystemExit("请传入 --csv，或用 --horoscope-chat 混合已有 JSONL。")
     overrides = dict(COL_MAP)
     if args.col_sign:
         overrides["sign"] = args.col_sign

@@ -20,6 +20,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--train", default="data/sft_train.jsonl")
     parser.add_argument("--val", default="data/sft_val.jsonl")
     parser.add_argument("--output", required=True)
+    parser.add_argument(
+        "--adapter",
+        default="",
+        help="已有 LoRA 目录。在这份权重上继续训，不再新建一层 LoRA。",
+    )
     parser.add_argument("--epochs", type=float, default=1.0)
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--batch-size", type=int, default=1)
@@ -82,7 +87,7 @@ def main() -> None:
         raise SystemExit("缺少 bitsandbytes，无法做 4-bit QLoRA。") from exc
 
     from datasets import load_dataset
-    from peft import LoraConfig, TaskType, prepare_model_for_kbit_training
+    from peft import LoraConfig, PeftModel, TaskType, prepare_model_for_kbit_training
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, set_seed
     from trl import SFTConfig, SFTTrainer
 
@@ -133,14 +138,22 @@ def main() -> None:
     model.config.use_cache = False
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
 
-    lora_config = LoraConfig(
-        r=16,
-        lora_alpha=32,
-        lora_dropout=0.05,
-        bias="none",
-        task_type=TaskType.CAUSAL_LM,
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
-    )
+    peft_config = None
+    if args.adapter:
+        adapter_dir = Path(args.adapter)
+        if not (adapter_dir / "adapter_config.json").exists():
+            raise SystemExit(f"{adapter_dir} 里没有 adapter_config.json。")
+        model = PeftModel.from_pretrained(model, args.adapter, is_trainable=True)
+        print(f"从已有 adapter 继续训练: {args.adapter}")
+    else:
+        peft_config = LoraConfig(
+            r=16,
+            lora_alpha=32,
+            lora_dropout=0.05,
+            bias="none",
+            task_type=TaskType.CAUSAL_LM,
+            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+        )
 
     use_bf16 = torch.cuda.is_bf16_supported()
     config_values = {
@@ -194,8 +207,9 @@ def main() -> None:
         "model": model,
         "args": config,
         "train_dataset": train_ds,
-        "peft_config": lora_config,
     }
+    if peft_config is not None:
+        trainer_kwargs["peft_config"] = peft_config
     if eval_ds is not None:
         trainer_kwargs["eval_dataset"] = eval_ds
     if "processing_class" in trainer_signature:
